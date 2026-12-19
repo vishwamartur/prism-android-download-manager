@@ -10,8 +10,17 @@ class TorrentInputTest {
         assertEquals(TorrentInput.Magnet(value), parseTorrentInput(value))
     }
 
+    @Test fun acceptsBase32Btih() {
+        val value = "magnet:?xt=urn:btih:ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+        assertEquals(TorrentInput.Magnet(value), parseTorrentInput(value))
+    }
+
     @Test fun rejectsMagnetWithoutInfoHash() {
         assertNull(parseTorrentInput("magnet:?dn=missing-hash"))
+    }
+
+    @Test fun rejectsMalformedInfoHash() {
+        assertNull(parseTorrentInput("magnet:?xt=urn:btih:abc"))
     }
 
     @Test fun acceptsContentTorrentDocument() {
