@@ -2,7 +2,7 @@ package site.prism.downloadmanager
 
 import android.content.Context
 import org.libtorrent4j.SessionManager
-import org.libtorrent4j.torrent_flags_t
+import org.libtorrent4j.swig.torrent_flags_t
 import java.io.File
 
 /**
