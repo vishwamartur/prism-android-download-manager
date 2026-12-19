@@ -66,6 +66,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -99,6 +100,7 @@ class MainActivity : ComponentActivity() {
     private val downloads = mutableStateListOf<DownloadItem>()
     private val metadataById = mutableStateMapOf<Long, DownloadMetadata>()
     private val engineTransfers = mutableStateListOf<EngineTransfer>()
+    private val torrentTransfers = mutableStateListOf<TorrentSnapshot>()
     private val database by lazy { PrismDatabase.getInstance(this) }
     private var message by mutableStateOf("Paste a direct HTTP or HTTPS link to get started.")
     private var notificationStatusMessage by mutableStateOf("Checking notification settings…")
@@ -108,6 +110,7 @@ class MainActivity : ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var downloadsRefreshJob: Job? = null
     private var engineRefreshJob: Job? = null
+    private var torrentRefreshJob: Job? = null
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -492,7 +495,10 @@ class MainActivity : ComponentActivity() {
                                                                 { "Torrent added. Connecting to peers…" },
                                                                 { "Could not add torrent: ${it.localizedMessage ?: "Unknown error"}" }
                                                             )
-                                                            if (result.isSuccess) url = ""
+                                                            if (result.isSuccess) {
+                                                                url = ""
+                                                                refreshTorrentTransfers()
+                                                            }
                                                         }
                                                     } else {
                                                         message = enqueueDownload(url)
@@ -528,6 +534,31 @@ class MainActivity : ComponentActivity() {
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (torrentTransfers.isNotEmpty()) {
+                                item(key = "torrent-heading") {
+                                    Text("BitTorrent transfers (${torrentTransfers.size})", style = MaterialTheme.typography.titleMedium)
+                                }
+                                items(items = torrentTransfers, key = { "torrent-${it.id}" }, contentType = { "torrent-transfer" }) { torrent ->
+                                    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                        Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(torrent.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Text(if (torrent.finished) "Seeding / completed" else if (torrent.paused) "Paused" else "Downloading", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                            LinearProgressIndicator(progress = { torrent.progress }, modifier = Modifier.fillMaxWidth())
+                                            Text("${(torrent.progress * 100).toInt()}% • ${formatBytes(torrent.downloadedBytes)} / ${formatBytes(torrent.totalBytes)}", style = MaterialTheme.typography.bodySmall)
+                                            Text("↓ ${formatBytes(torrent.downloadRate.toLong())}/s   ↑ ${formatBytes(torrent.uploadRate.toLong())}/s", style = MaterialTheme.typography.bodySmall)
+                                            Text("Peers: ${torrent.peers} • Seeds: ${torrent.seeds}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                if (torrent.paused) {
+                                                    androidx.compose.material3.FilledTonalButton(onClick = { runTorrentAction(torrent.id, resume = true) }) { Text("Resume") }
+                                                } else if (!torrent.finished) {
+                                                    androidx.compose.material3.FilledTonalButton(onClick = { runTorrentAction(torrent.id, resume = false) }) { Text("Pause") }
+                                                }
+                                                androidx.compose.material3.OutlinedButton(onClick = { runTorrentRemove(torrent.id) }) { Text("Remove") }
                                             }
                                         }
                                     }
@@ -996,6 +1027,36 @@ private fun StatusBadge(status: String) {
             )
         }
     }
+    private fun refreshTorrentTransfers() {
+        lifecycleScope.launch {
+            val current = withContext(Dispatchers.IO) { TorrentEngine.get(this@MainActivity).snapshots() }
+            torrentTransfers.clear()
+            torrentTransfers.addAll(current)
+        }
+    }
+
+    private fun runTorrentAction(id: String, resume: Boolean) {
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                if (resume) TorrentEngine.get(this@MainActivity).resume(id)
+                else TorrentEngine.get(this@MainActivity).pause(id)
+            }
+            message = result.fold(
+                { if (resume) "Torrent resumed." else "Torrent paused." },
+                { "Torrent control failed: " + (it.localizedMessage ?: "unknown error") }
+            )
+            refreshTorrentTransfers()
+        }
+    }
+
+    private fun runTorrentRemove(id: String) {
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) { TorrentEngine.get(this@MainActivity).remove(id) }
+            message = result.fold({ "Torrent removed from the session. Downloaded files were kept." }, { "Could not remove torrent: " + (it.localizedMessage ?: "unknown error") })
+            refreshTorrentTransfers()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         updateNotificationDeliveryState()
@@ -1004,12 +1065,20 @@ private fun StatusBadge(status: String) {
         // service to reconcile persisted queue state after process death or force-stop.
         PrismDownloadService.recover(this)
         refreshEngineTransfers()
+        torrentRefreshJob?.cancel()
+        torrentRefreshJob = lifecycleScope.launch {
+            while (true) {
+                refreshTorrentTransfers()
+                delay(1500)
+            }
+        }
         handler.removeCallbacks(refreshTask)
         refreshTask.run()
     }
 
     override fun onPause() {
         handler.removeCallbacks(refreshTask)
+        torrentRefreshJob?.cancel()
         super.onPause()
     }
 
