@@ -482,13 +482,27 @@ class MainActivity : ComponentActivity() {
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 Button(onClick = {
-                                                    message = enqueueDownload(url)
-                                                    if (message.startsWith("Download added")) {
-                                                        url = ""
-                                                        maybePromptForNotificationPermissionAfterDownload()
+                                                    if (url.trim().startsWith("magnet:", ignoreCase = true)) {
+                                                        val magnet = url.trim()
+                                                        lifecycleScope.launch {
+                                                            val result = withContext(Dispatchers.IO) {
+                                                                TorrentEngine.get(this@MainActivity).addMagnet(magnet)
+                                                            }
+                                                            message = result.fold(
+                                                                { "Torrent added. Connecting to peers…" },
+                                                                { "Could not add torrent: ${it.localizedMessage ?: "Unknown error"}" }
+                                                            )
+                                                            if (result.isSuccess) url = ""
+                                                        }
+                                                    } else {
+                                                        message = enqueueDownload(url)
+                                                        if (message.startsWith("Download added")) {
+                                                            url = ""
+                                                            maybePromptForNotificationPermissionAfterDownload()
+                                                        }
+                                                        refreshDownloads()
                                                     }
-                                                    refreshDownloads()
-                                                }) { Text("Download") }
+                                                }) { Text(if (url.trim().startsWith("magnet:", ignoreCase = true)) "Add torrent" else "Download") }
                                                 androidx.compose.material3.FilledTonalButton(onClick = {
                                                     message = startEngineDownload(url)
                                                     if (message.startsWith("Prism engine started")) {
