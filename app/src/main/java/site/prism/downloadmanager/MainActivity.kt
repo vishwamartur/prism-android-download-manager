@@ -963,11 +963,39 @@ private fun StatusBadge(status: String) {
         val parsed = runCatching { Uri.parse(cleaned) }.getOrNull()
         if (parsed != null && parsed.scheme in setOf("http", "https") && !parsed.host.isNullOrBlank()) {
             incomingUrl = parsed.toString()
+        } else if (parsed != null && parsed.scheme == "content" &&
+            (intent.type == "application/x-bittorrent" || parsed.lastPathSegment?.endsWith(".torrent", ignoreCase = true) == true)
+        ) {
+            importTorrentDocument(parsed)
         } else if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_VIEW) {
-            message = "No valid HTTP or HTTPS link was found in the shared content."
+            message = "No supported download link or torrent file was found in the shared content."
         }
     }
 
+    private fun importTorrentDocument(uri: Uri) {
+        lifecycleScope.launch {
+            val copiedFile = withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = File.createTempFile("prism-import-", ".torrent", cacheDir)
+                    val input = contentResolver.openInputStream(uri)
+                        ?: error("Android could not open the selected torrent document.")
+                    input.use { source -> file.outputStream().use { target -> source.copyTo(target) } }
+                    file
+                }
+            }.getOrElse { error ->
+                message = "Could not read torrent file: " + (error.localizedMessage ?: "unknown error")
+                return@launch
+            }
+            val result = withContext(Dispatchers.IO) {
+                TorrentEngine.get(this@MainActivity).addTorrentFile(copiedFile)
+            }
+            copiedFile.delete()
+            message = result.fold(
+                onSuccess = { "Torrent added. Files will be saved in Downloads/Torrents." },
+                onFailure = { "Could not add torrent: " + (it.localizedMessage ?: "invalid torrent file") }
+            )
+        }
+    }
     override fun onResume() {
         super.onResume()
         updateNotificationDeliveryState()
