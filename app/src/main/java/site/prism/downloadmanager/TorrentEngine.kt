@@ -2,6 +2,7 @@ package site.prism.downloadmanager
 
 import android.content.Context
 import org.libtorrent4j.SessionManager
+import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.swig.torrent_flags_t
 import java.io.File
 
@@ -37,6 +38,15 @@ internal class TorrentEngine private constructor(context: Context) {
         session.download(magnetUri, directory, torrent_flags_t())
     }
 
+    fun addTorrentFile(torrentFile: File): Result<Unit> = runCatching {
+        require(torrentFile.isFile && torrentFile.canRead()) { "The selected .torrent file cannot be read." }
+        start()
+        val info = TorrentInfo(torrentFile)
+        require(info.isValid) { "The selected file is not a valid torrent document." }
+        val directory = File(appContext.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS), "Torrents")
+        check(directory.exists() || directory.mkdirs()) { "Could not create torrent download folder." }
+        session.download(info, directory)
+    }
     fun pauseAll() {
         session.pause()
     }
